@@ -172,8 +172,9 @@ We adhere to the original settings specified in their uploaded codes, allowing f
 
 ## III. Other experiments - Watermark Removal Attacks
 To compare our attack with others, we used the following settings:
-- Dipper: [ai-detection-paraphrases](https://github.com/martiansideofthemoon/ai-detection-paraphrases/tree/main) (Parameters: `lex = 60`, `order = 60`)
-- Substitution Attack: [text_editor](https://github.com/THU-BPM/MarkLLM/blob/main/evaluation/tools/text_editor.py) (Parameter: `ratio = 0.7`).
+- Dipper: [Dipper](https://github.com/martiansideofthemoon/ai-detection-paraphrases/tree/main) (Parameters: `lex = 60`, `order = 60`)
+- Substitution Attack: [Substitution](https://github.com/THU-BPM/MarkLLM/blob/main/evaluation/tools/text_editor.py) (Parameter: `ratio = 0.7`).
+- SIRA (self-information attack): [SIRA](https://github.com/Allencheng97/Self-information-Rewrite-Attack) (Parameter: `model = Meta-Llama-3-8B-Instruct`, `threshold = 30`)
 
 ## IV. Other experiments - Evaluation Metrics
 To evaluate the performance of our watermarking method, we used the following metrics in folder `Evaluation_Metrics`:
