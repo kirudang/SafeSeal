@@ -168,6 +168,7 @@ We adhere to the original settings specified in their uploaded codes, allowing f
 - DTM: [DeepTextMark](https://github.com/tanvir097/DeepTextMark)
 - TW: [TW](https://github.com/Kiode/Text_Watermark)
 - LW: [LW](https://github.com/xlhex/NLG_api_watermark)
+- PostMark: [PostMark](https://github.com/lilakk/PostMark)
 
 
 ## III. Other experiments - Watermark Removal Attacks
