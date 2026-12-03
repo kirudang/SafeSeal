@@ -1,7 +1,7 @@
 
 # SafeSeal Watermark
 ## Requirements
-To facilitate the setup, we recommend creating a seperate environment and installing the necessary packages from `safeseal.yml`. The simulations were conducted on Python version 3.9.20,using NVIDIA A100 GPU with PyTorch (torch 2.5.1) and CUDA 12.
+To facilitate the setup, we recommend creating a separate environment and installing the necessary packages from `safeseal.yml`. The simulations were conducted on Python version 3.9.20, using NVIDIA A100 GPU with PyTorch (torch 2.5.1) and CUDA 12.
 ```bash
 conda env create --file safeseal.yml
 ```
@@ -9,9 +9,16 @@ conda env create --file safeseal.yml
 All code related to our paper is located in the `src/` folder, and a sample text in json file in `data/` folder. Instructions are as below: 
 
 ### 1. Apply Watermark to the Original Text
-Folder `Generation/` contains the code for watermark generation. 
+Folder `Generation/` contains the code for watermark generation:
 
-To apply the watermark to the original non-watermarked text, you need to run the `SafeSeal_Generation.py` script. 
+- `Safeseal_Generation.py` — main watermarking entrypoint
+- `utils_final.py` — document-level candidate generation and BERTScore filtering
+- `randomization.py` — tournament sampling
+- `optimizations.py` — optional latency / equivalence checks (mask-only LM head vs full forward)
+
+Generation is optimized for lower latency via a shared spaCy pass, length-bucketed MLM batches, a persistent BERTScorer, mask-position-only `lm_head` projection, and incremental sampling I/O (JSONL append + periodic JSON checkpoints).
+
+To apply the watermark to the original non-watermarked text, run `Safeseal_Generation.py`.
 
 **First, set up the environment variables in the script:**
 - `os.environ["HF_TOKEN"]` = 'Your_HuggingFace_Token' # Hugging Face token for model access
@@ -20,36 +27,62 @@ To apply the watermark to the original non-watermarked text, you need to run the
 **Then run the script with the following command-line arguments:**
 
 **Data input parameters:**
-- `--data`: Path to input JSON file (default: 'output_mistral_test_final.json'). The JSON file should contain a list of dictionaries with `input` and `output_only` fields.
-- `--data_model`: Dataset model name (choices: 'Llama2', 'Misrtal', 'DeepSeek', 'Qwen', 'Gemma')
-- `--split`: Dataset split (choices: 'Test', 'Train')
-- `--N_start`: Start index of the dataset (default: 0)
-- `--N_end`: End index of the dataset (default: 1000)
+- `--data`: Path to input JSON file. The JSON file should contain a list of dictionaries with `input` and `Original_output` fields.
+- `--data_model`: Dataset model name (choices: 'Llama2', 'Llama3', 'Misrtal', 'DeepSeek', 'Qwen', 'Gemma'; default: 'Llama2')
+- `--split`: Dataset split (choices: 'Test', 'Train'; default: 'Test')
+
+By default the script processes items `[0:1000]` (`N_start` / `N_end` are set in `main()`).
 
 **Note**: The dataset should be in the following format:
 ```json
 [
     {
         "input": "Original input query",
-        "output_only": "Original non-watermarked text"
+        "Original_output": "Original non-watermarked text"
     }
 ]
 ```
+
 **Hyperparameters for candidate generation:**
 - `--model`: Model for Masked LM to produce alternatives (default: 'roberta-base')
 - `--max_length`: Maximum sequence length (default: 512)
-- `--batch_size`: Batch size for MLM inference (default: 64, optimized for A100)
-- `--top_k`: Top alternatives to consider (default: 15)
+- `--mlm_batch_size`: Batch size for MLM inference (default: 64; `--batch_size` is a deprecated alias)
+- `--similarity_batch_size`: Batch size for BERTScore scoring (default: 64)
+- `--top_k`: Top alternatives to consider (default: 10)
 - `--threshold`: Threshold for BERTScore similarity (default: 0.95)
-- `--similarity_context`: Use whole document context or only target sentence for BERTScore (choices: 'whole', 'sentence', default: 'sentence')
+- `--similarity_context`: Use whole document context or only target sentence for BERTScore (choices: 'whole', 'sentence'; default: 'sentence')
+- `--disable_mask_only_lm_head`: Disable the optimized mask-only LM head path (full-sequence `lm_head` baseline)
+
+**GPU / inference knobs:**
+- `--attn_implementation`: Attention backend (choices: 'eager', 'sdpa', 'flash_attention_2'; default: 'sdpa')
+- `--dtype`: Model dtype (choices: 'fp32', 'fp16', 'bf16'; default: 'fp32')
+- `--compile_model`: Enable `torch.compile` for the MLM (optional)
+
+**I/O parameters:**
+- `--checkpoint_every`: Watermark JSON checkpoint frequency (default: 20)
+- `--sampling_checkpoint_every`: Full sampling JSON snapshot frequency (default: 100; JSONL appends every document)
 
 **Sampling parameters:**
-- `--secret_key`: Secret key for randomization (default: 'Mistral_user_005')
-- `--m`: Number of tournament rounds (default: 8)
-- `--c`: Number of competitors per match (default: 3)
+- `--secret_key`: Secret key for randomization (default: 'Adaptive_key_v1')
+- `--m`: Number of tournament rounds (default: 6)
+- `--c`: Number of competitors per match (default: 2)
 - `--h`: Context size - number of left tokens to consider (default: 4)
-- `--alpha`: Temperature scaling factor for softmax (default: 1.2)
+- `--alpha`: Temperature scaling factor for softmax (default: 1.0)
 
+**Example:**
+```bash
+cd src/Generation
+python Safeseal_Generation.py \
+  --data ../../data/Llama_no_wm.json \
+  --data_model Llama2 \
+  --split Test \
+  --mlm_batch_size 64 \
+  --similarity_batch_size 64 \
+  --top_k 10 \
+  --threshold 0.95 \
+  --secret_key Adaptive_key_v1 \
+  --m 6 --c 2 --h 4 --alpha 1.0
+```
 
 **Output format:**
 The script generates a JSON file with the following structure for each item:
@@ -62,7 +95,9 @@ The script generates a JSON file with the following structure for each item:
 
 The output file is automatically saved with a name following the pattern: `{split}_{data_model}_WHOLE_CONTEXT_BERTScore_threshold_{threshold}_KEY_{secret_key}_m{m}_c{c}_h{h}_alpha{alpha}_{N_start}_{N_end}.json`
 
-**Note**: The mechanism uses BERTScore as the similarity metric for candidate selection. The script also saves randomization results to a separate JSON file with the suffix `_Randomization.json`.
+**Note**: The mechanism uses BERTScore as the similarity metric for candidate selection. Sampling traces are appended to `{output}_Randomization.jsonl` each document, with occasional full snapshots as `{output}_Randomization.json`.
+
+Optional: run `python optimizations.py --data /path/to/data.json --num_docs 3` to compare the optimized mask-only LM head path against the full-forward baseline.
 
 
 ### 2. Watermark Detection
